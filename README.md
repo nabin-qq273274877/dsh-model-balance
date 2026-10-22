@@ -22,6 +22,7 @@
 | **xAI / Grok** | `GET /v1/dashboard/billing/credit_grants` | Credit 余额 ($) | ✅ 官方接口 |
 | **通义 Token Plan** | 百炼控制台 | 登录查看 | 🔗 需登录 |
 | **小米 MiMo** | 小米平台控制台 | 登录查看 | 🔗 需登录 |
+| **腾讯 TokenHub** | [腾讯云控制台监控页](https://console.cloud.tencent.com/tokenhub/monitor) | 跳转控制台查询 | 🔗 需登录 |
 | Mistral、Groq、Cohere 等 | — | — | ⚠️ 暂不支持 |
 
 > **添加新供应商？** 有两种方式：
@@ -48,7 +49,7 @@ Kimi Coding 同时显示「7 天周额度」与「5 小时速率额度」的剩�
 
 <p align="center"><img src="docs/images/login-required.png" alt="登录查看" width="720"></p>
 
-千问（百炼 Token Plan）、小米 MiMo 等无 API 余额接口，点击在**新页面**打开对应控制台。**DeepSeek Account**（官方登录）在尚未登录时也是这个状态，登录后即显示钱包余额。
+千问（百炼 Token Plan）、小米 MiMo、腾讯 TokenHub 等没有可用的 API 余额接口，点击在**新页面**打开对应控制台查询。其中腾讯 TokenHub 指向腾讯云 TokenHub 的监控页（`/tokenhub/monitor`）：它的 OpenAI 兼容网关（`tokenhub.tencentmaas.com`）只提供 `/v1/models`、`/v1/chat/completions`，用量与额度只能登录腾讯云控制台查看。**DeepSeek Account**（官方登录）在尚未登录时也是这个状态，登录后即显示钱包余额。
 
 ### 暂不支持
 

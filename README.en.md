@@ -22,6 +22,7 @@ Shows a balance pill **in front of the model selector** in the composer. Switch 
 | **xAI / Grok** | `GET /v1/dashboard/billing/credit_grants` | Credit balance ($) | ✅ Official API |
 | **Qwen Token Plan** | Bailian console | Login to view | 🔗 Login required |
 | **Xiaomi MiMo** | Xiaomi platform console | Login to view | 🔗 Login required |
+| **Tencent TokenHub** | [Tencent Cloud console monitoring page](https://console.cloud.tencent.com/tokenhub/monitor) | Open console to view | 🔗 Login required |
 | Mistral, Groq, Cohere, … | — | — | ⚠️ Not supported |
 
 > **Adding a new provider?** Two ways:
@@ -48,7 +49,7 @@ Kimi Coding shows both the 7-day weekly quota and the 5-hour rate-limit as remai
 
 <p align="center"><img src="docs/images/login-required.png" alt="Login to view" width="720"></p>
 
-Qwen (Bailian Token Plan) and Xiaomi MiMo have no API balance endpoint — clicking opens the console in a **new page**. The same state appears for **DeepSeek Account** while no official sign-in is stored; once signed in it shows the wallet balance.
+Qwen (Bailian Token Plan), Xiaomi MiMo and Tencent TokenHub have no usable API balance endpoint — clicking opens the console in a **new page**. For Tencent TokenHub the link points at the TokenHub monitoring page (`/tokenhub/monitor`): its OpenAI-compatible gateway (`tokenhub.tencentmaas.com`) only serves `/v1/models` and `/v1/chat/completions`, so usage and quota are visible only in the Tencent Cloud console. The same state appears for **DeepSeek Account** while no official sign-in is stored; once signed in it shows the wallet balance.
 
 ### Not supported
 

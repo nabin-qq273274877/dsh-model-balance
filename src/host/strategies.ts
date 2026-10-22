@@ -278,6 +278,14 @@ const ACCOUNT_PROVIDER_IDS: Record<string, string> = {
  * the console URL in a new page.
  */
 const LOGIN_REQUIRED_BY_ID: Record<string, string> = {
+  // Tencent TokenHub exposes only OpenAI-compatible inference routes on
+  // tokenhub.tencentmaas.com (`/v1/models`, `/v1/chat/completions`); every
+  // balance/usage path there answers 404. Spend and quota live behind the
+  // Tencent Cloud console (and the TC3-signed management API, which needs a
+  // SecretId/SecretKey rather than the `sk-` model key), so guide the user to
+  // the monitoring page instead of reporting a failed query.
+  "tencent-tokenhub": "https://console.cloud.tencent.com/tokenhub/monitor",
+  tokenhub: "https://console.cloud.tencent.com/tokenhub/monitor",
   "qwen-token-plan-cn":
     "https://bailian.console.aliyun.com/cn-beijing?tab=plan#/efm/subscription/token-plan/personal",
   "qwen-token-plan":
@@ -294,6 +302,10 @@ const LOGIN_REQUIRED_URLS: Array<[RegExp, string]> = [
     "https://bailian.console.aliyun.com/cn-beijing?tab=plan#/efm/subscription/token-plan/personal",
   ],
   [/xiaomimimo\.com/i, "https://platform.xiaomimimo.com/console/balance"],
+  [
+    /tokenhub\.tencentmaas\.com|tencentmaas\.com/i,
+    "https://console.cloud.tencent.com/tokenhub/monitor",
+  ],
 ]
 
 export interface ResolvedStrategy {

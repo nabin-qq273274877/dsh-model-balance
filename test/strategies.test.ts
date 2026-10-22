@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest"
-import { matchStrategy, matchAccountProvider, STRATEGIES } from "../src/host/strategies.js"
+import {
+  matchStrategy,
+  matchAccountProvider,
+  matchLoginRequired,
+  STRATEGIES,
+} from "../src/host/strategies.js"
 import type { CurrencyResult, QuotaResult } from "../src/types.js"
 
 describe("STRATEGIES", () => {
@@ -110,6 +115,45 @@ describe("matchStrategy", () => {
     const s = matchStrategy("vision-toolkit-stepfun")
     expect(s).toBeDefined()
     expect(s!.canonical).toBe("stepfun")
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Login-required (console-only) providers
+// ---------------------------------------------------------------------------
+
+describe("matchLoginRequired", () => {
+  const TOKENHUB_MONITOR = "https://console.cloud.tencent.com/tokenhub/monitor"
+
+  it("sends Tencent TokenHub to the console monitoring page", () => {
+    // The OpenAI-compatible gateway has no balance endpoint at all, so the
+    // pill must offer the console rather than report an unqueryable provider.
+    expect(matchLoginRequired("tencent-tokenhub")).toBe(TOKENHUB_MONITOR)
+    expect(matchLoginRequired("Tencent-TokenHub")).toBe(TOKENHUB_MONITOR)
+    expect(matchLoginRequired("tokenhub")).toBe(TOKENHUB_MONITOR)
+  })
+
+  it("resolves TokenHub by base URL family", () => {
+    expect(
+      matchLoginRequired("my-proxy", "https://tokenhub.tencentmaas.com/v1"),
+    ).toBe(TOKENHUB_MONITOR)
+  })
+
+  it("does not offer an API strategy for TokenHub", () => {
+    expect(matchStrategy("tencent-tokenhub")).toBeUndefined()
+  })
+
+  it("keeps existing console entries", () => {
+    expect(matchLoginRequired("xiaomi")).toBe(
+      "https://platform.xiaomimimo.com/console/balance",
+    )
+    expect(matchLoginRequired("qwen-token-plan-cn")).toContain("bailian.console.aliyun.com")
+  })
+
+  it("returns undefined for providers with an API strategy or unknown ones", () => {
+    expect(matchLoginRequired("deepseek")).toBeUndefined()
+    expect(matchLoginRequired("totally-unknown")).toBeUndefined()
+    expect(matchLoginRequired("totally-unknown", "https://api.example.com/v1")).toBeUndefined()
   })
 })
 
