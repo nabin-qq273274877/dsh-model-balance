@@ -26,9 +26,10 @@ Shows a balance pill **in front of the model selector** in the composer. Switch 
 | **Tencent TokenHub** | [Tencent Cloud console monitoring page](https://console.cloud.tencent.com/tokenhub/monitor) | Open console to view | 🔗 Login required |
 | Mistral, Groq, Cohere, … | — | — | ⚠️ Not supported |
 
-> **Adding a new provider?** Two ways:
+> **Adding a new provider?** Three ways:
 > 1. **Config file** (recommended): Edit `providers.json` in plugin directory or create `~/.dsh/model-balance-providers.json`
 > 2. **Submit PR**: See [`src/host/strategies.ts`](src/host/strategies.ts) — add a parser + strategy entry
+> 3. **Account-pool gateway**: nothing to configure — a gateway exposing `GET /status` (per-account `credits` plus `daily_budget.used`) is detected automatically; see [`src/host/workbuddy.ts`](src/host/workbuddy.ts)
 
 ## Display States
 

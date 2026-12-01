@@ -26,9 +26,10 @@
 | **腾讯 TokenHub** | [腾讯云控制台监控页](https://console.cloud.tencent.com/tokenhub/monitor) | 跳转控制台查询 | 🔗 需登录 |
 | Mistral、Groq、Cohere 等 | — | — | ⚠️ 暂不支持 |
 
-> **添加新供应商？** 有两种方式：
+> **添加新供应商？** 有三种方式：
 > 1. **配置文件**（推荐）：编辑插件目录的 `providers.json` 或创建 `~/.dsh/model-balance-providers.json`
 > 2. **提交 PR**：参见 [`src/host/strategies.ts`](src/host/strategies.ts) — 添加解析器 + 策略条目
+> 3. **账号池网关**：不用配置——实现 `GET /status`（列出各账号 `credits` 与 `daily_budget.used`）的网关会被自动识别，解析逻辑见 [`src/host/workbuddy.ts`](src/host/workbuddy.ts)
 
 ## 显示状态
 

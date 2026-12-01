@@ -11,6 +11,11 @@
  *  2. Write a parser that normalises the response into a `CurrencyResult`
  *     or `QuotaResult`.
  *  3. Append to `STRATEGIES`.
+ *
+ * OpenAI-compatible **pool gateways** (workbuddy2api and similar) are not
+ * registered here: they expose no billing path and are recognised by the shape
+ * of their own `GET /status`, so their probing and parsing live in
+ * `./workbuddy.ts` and run whenever no strategy matches.
  */
 
 import type {
