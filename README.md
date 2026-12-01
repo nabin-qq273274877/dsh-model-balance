@@ -43,6 +43,8 @@ DeepSeek、StepFun、OpenRouter、xAI 等按金额计费的供应商，直接显
 
 ### 池化积分（账号池网关）
 
+<p align="center"><img src="docs/images/credits.png" alt="账号池积分与悬停明细" width="720"></p>
+
 像 [workbuddy2api](https://github.com/nabin-qq273274877/workbuddy2api) 这类「OpenAI 兼容网关 + 上游账号池」的部署，没有 OpenAI 风格的计费端点，但网关自己的 `GET /status` 会列出每个账号的剩余积分。插件通过**响应指纹**（`accounts[].uid` + `credits`、`daily_budget.used`、池计数）认出这类网关，再与 DSH 里该 provider 的 `baseURL` 拼出 `/status`（自动剥掉 OpenAI 习惯的 `/v1` 后缀），一次请求同时得到：
 
 - 胶囊：账号池剩余积分总量，单位「分」，例如 `17,496 分`；低于 3000 分转琥珀色、归零转红，与金额类供应商的低余额提示同口径

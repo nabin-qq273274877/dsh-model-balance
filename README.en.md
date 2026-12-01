@@ -43,6 +43,8 @@ DeepSeek, StepFun, OpenRouter, xAI, etc. show the account balance directly (clic
 
 ### Pooled credits (account-pool gateways)
 
+<p align="center"><img src="docs/images/credits.png" alt="Pooled credits and hover detail" width="720"></p>
+
 Deployments such as [workbuddy2api](https://github.com/nabin-qq273274877/workbuddy2api) put an OpenAI-compatible gateway in front of a pool of upstream accounts. They have no OpenAI-style billing endpoint, but the gateway's own `GET /status` lists the credits every pooled account has left. The plugin recognises such a gateway by **response fingerprint** (`accounts[].uid` + `credits`, `daily_budget.used`, pool counters) and derives `/status` from the provider's DSH `baseURL` (stripping the OpenAI-style `/v1` suffix), so one request yields both figures:
 
 - Pill: total remaining credits, unit 分, e.g. `17,496 分`; amber below 3,000 and red at zero, matching the low-balance tones used for money
