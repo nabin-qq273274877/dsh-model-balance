@@ -114,6 +114,11 @@ function quotaPercent(remaining: number, limit: number): number {
   return limit > 0 ? Math.round((remaining / limit) * 100) : 0
 }
 
+/** Whole credits with a fixed thousands separator (`17,554`). */
+function formatCredits(value: number): string {
+  return Math.round(value).toLocaleString("en-US")
+}
+
 // ---------------------------------------------------------------------------
 // DSH CSS injection
 // ---------------------------------------------------------------------------
@@ -437,6 +442,41 @@ function BalancePill(props: any) {
     )
   }
 
+  // --- Pooled credits (workbuddy2api and similar gateways) ---
+  if (value.kind === "credits") {
+    const unit = value.unit === "" ? "分" : value.unit
+    const balanceText = t("credits.value", {
+      balance: formatCredits(value.balance),
+      unit,
+    })
+    const todayText = value.todayUsed === undefined ? "—" : formatCredits(value.todayUsed)
+    const tone = value.balance <= 0 ? "error" : undefined
+
+    return h(
+      "button",
+      {
+        type: "button",
+        className: CLS.root,
+        ...(tone !== undefined ? { "data-tone": tone } : {}),
+        title: t("tooltip.credits", {
+          provider: groupName,
+          today: todayText,
+          balance: formatCredits(value.balance),
+          unit,
+        }),
+        "aria-label": t("aria.credits", {
+          provider: groupName,
+          today: todayText,
+          balance: formatCredits(value.balance),
+          unit,
+        }),
+        onClick: () => runQuery(provider, true),
+      },
+      h("span", { className: CLS.icon }, h(CoinIcon, {})),
+      h("span", {}, balanceText),
+    )
+  }
+
   // --- Currency ---
   const symbol = symbolOf(value.currency)
   const balanceText = `${symbol} ${value.balance.toFixed(2)}`
@@ -476,6 +516,10 @@ const zh: Record<string, string> = {
   "quota.value": "{remaining}/{limit} 次",
   "quota.window.weekly": "7d",
   "quota.window.hourly": "5h",
+  "credits.value": "{balance} {unit}",
+  "tooltip.credits":
+    "{provider}：本日消耗 {today} {unit} · 当前余额 {balance} {unit}（点击刷新）",
+  "aria.credits": "{provider} 当前余额 {balance} {unit}，本日消耗 {today} {unit}",
   "tooltip.loading": "正在查询 {provider} 余额…",
   "tooltip.currency": "{provider} 账户余额 ¥{balance}（点击刷新）",
   "tooltip.quota":
@@ -501,6 +545,10 @@ const en: Record<string, string> = {
   "quota.value": "{remaining}/{limit} req",
   "quota.window.weekly": "7d",
   "quota.window.hourly": "5h",
+  "credits.value": "{balance} {unit}",
+  "tooltip.credits":
+    "{provider}: {today} {unit} spent today · {balance} {unit} left (click to refresh)",
+  "aria.credits": "{provider} credits: {balance} {unit} left, {today} {unit} spent today",
   "tooltip.loading": "Querying {provider} balance…",
   "tooltip.currency": "{provider} account balance ¥{balance} (click to refresh)",
   "tooltip.quota":

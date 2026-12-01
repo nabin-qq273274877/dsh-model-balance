@@ -42,6 +42,27 @@ export interface QuotaResult {
   readonly dims?: readonly QuotaDim[]
 }
 
+/**
+ * A balance query that returned pooled account credits rather than money.
+ *
+ * Used by OpenAI-compatible gateways that front a pool of upstream accounts and
+ * report the credits each account has left (e.g. a workbuddy2api deployment).
+ * The pill renders the amount with `unit` ("分" for workbuddy2api) and the
+ * tooltip also shows the credits consumed during the current gateway day.
+ */
+export interface CreditsResult {
+  readonly queryable: true
+  readonly kind: "credits"
+  /** Unit suffix rendered after the number, e.g. "分". */
+  readonly unit: string
+  /** Remaining credits summed over every pooled account. */
+  readonly balance: number
+  /** Credits consumed during the gateway's current day (CST for workbuddy2api). */
+  readonly todayUsed?: number
+  /** Number of pooled accounts contributing to `balance`. */
+  readonly accounts?: number
+}
+
 /** The provider has no API-level balance endpoint. */
 export interface UnqueryableResult {
   readonly queryable: false
@@ -52,7 +73,11 @@ export interface UnqueryableResult {
 }
 
 /** Every possible host-route answer for one provider. */
-export type BalanceQueryResult = CurrencyResult | QuotaResult | UnqueryableResult
+export type BalanceQueryResult =
+  | CurrencyResult
+  | QuotaResult
+  | CreditsResult
+  | UnqueryableResult
 
 /** Standard JSON envelope returned by `GET /model-balance/query`. */
 export interface BalanceEnvelope {

@@ -20,6 +20,7 @@ Shows a balance pill **in front of the model selector** in the composer. Switch 
 | **OpenRouter** | `GET /api/v1/auth/key` | Credit balance ($) | ✅ Official API |
 | **MiniMax** | `GET /v1/token_plan/remains` | Remaining quota | ✅ Official API |
 | **xAI / Grok** | `GET /v1/dashboard/billing/credit_grants` | Credit balance ($) | ✅ Official API |
+| **WorkBuddy gateway** (workbuddy2api) | `GET /status` (auto-detected by response fingerprint) | Pooled credits + today's spend | ✅ Auto-detected |
 | **Qwen Token Plan** | Bailian console | Login to view | 🔗 Login required |
 | **Xiaomi MiMo** | Xiaomi platform console | Login to view | 🔗 Login required |
 | **Tencent TokenHub** | [Tencent Cloud console monitoring page](https://console.cloud.tencent.com/tokenhub/monitor) | Open console to view | 🔗 Login required |
@@ -38,6 +39,15 @@ The pill renders four states depending on the provider type:
 <p align="center"><img src="docs/images/currency.png" alt="Currency balance" width="720"></p>
 
 DeepSeek, StepFun, OpenRouter, xAI, etc. show the account balance directly (click to refresh).
+
+### Pooled credits (account-pool gateways)
+
+Deployments such as [workbuddy2api](https://github.com/nabin-qq273274877/workbuddy2api) put an OpenAI-compatible gateway in front of a pool of upstream accounts. They have no OpenAI-style billing endpoint, but the gateway's own `GET /status` lists the credits every pooled account has left. The plugin recognises such a gateway by **response fingerprint** (`accounts[].uid` + `credits`, `daily_budget.used`, pool counters) and derives `/status` from the provider's DSH `baseURL` (stripping the OpenAI-style `/v1` suffix), so one request yields both figures:
+
+- Pill: total remaining credits, unit 分, e.g. `17,496 分`
+- Hover: `647 分 spent today · 17,496 分 left (click to refresh)`
+
+Detection never depends on the provider ID, so any name (`workbuddy`, `workbuddy-mac-mini`, …) works. The API key comes from that provider's `apiKeyEnv`, falling back to `WORKBUDDY_API_KEY` / `WORKBUDDY_MAC_MINI_API_KEY`. The figures are the gateway's check-in snapshot plus local estimated deduction between check-ins; `daily_budget.used` resets on the CST calendar day, and global accounts that never check in report 0.
 
 ### Quota percentage
 

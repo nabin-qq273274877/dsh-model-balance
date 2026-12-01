@@ -19,6 +19,13 @@
 
 import type { BalanceQueryResult, BalanceResponse, CurrencyResult } from "../types.js"
 import { matchStrategy, matchLoginRequired, matchAccountProvider } from "./strategies.js"
+import {
+  healthUrlOf,
+  isWorkbuddyHealth,
+  isWorkbuddyStatus,
+  parseWorkbuddyStatus,
+  statusUrlOf,
+} from "./workbuddy.js"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -88,17 +95,17 @@ function readSection(settings: any, ns: string): Record<string, unknown> | undef
   }
 }
 
-/** Fetch one JSON document with bearer auth and a hard timeout. */
+/** Fetch one JSON document, optionally with bearer auth, and a hard timeout. */
 async function fetchProviderJson(
   url: string,
-  apiKey: string,
+  apiKey?: string,
+  timeoutMs: number = PROVIDER_TIMEOUT_MS,
 ): Promise<{ status: number; body: unknown }> {
+  const headers: Record<string, string> = { accept: "application/json" }
+  if (apiKey !== undefined && apiKey !== "") headers.authorization = `Bearer ${apiKey}`
   const response = await fetch(url, {
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-      accept: "application/json",
-    },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
   })
   const text = await response.text()
   let body: unknown
@@ -166,6 +173,95 @@ export function parseAccountBalance(outcome: any): CurrencyResult {
     toppedUp,
     granted,
   }
+}
+
+// ---------------------------------------------------------------------------
+// Pooled gateway detection (workbuddy2api)
+// ---------------------------------------------------------------------------
+
+/**
+ * Credential names tried, in order, when the provider has no `apiKeyEnv` of its
+ * own.  An explicit DSH `apiKeyEnv` always wins over these defaults.
+ */
+const WORKBUDDY_KEY_ENVS: readonly string[] = [
+  "WORKBUDDY_API_KEY",
+  "WORKBUDDY_MAC_MINI_API_KEY",
+]
+
+/** Gateway endpoints answer from memory: cap the probe well below the default. */
+const GATEWAY_PROBE_TIMEOUT_MS = 8_000
+
+/** Resolve the first credential whose name yields a non-empty value. */
+async function resolveAnyCredential(
+  ctx: any,
+  keyEnvs: readonly string[],
+): Promise<string | undefined> {
+  for (const keyEnv of keyEnvs) {
+    try {
+      const credential = await ctx.credentials.resolve(keyEnv)
+      if (credential !== undefined && credential.value) {
+        return credential.value as string
+      }
+    } catch {
+      /* unknown credential name: keep trying the remaining candidates */
+    }
+  }
+  return undefined
+}
+
+/**
+ * Identify a workbuddy2api gateway behind a provider's base URL and read its
+ * pooled credits.
+ *
+ * Returns `undefined` when the URL is not such a gateway, so the caller falls
+ * through to the ordinary "no balance API" answer.  Throws only when the
+ * gateway IS identified but the query cannot succeed — the pill then names the
+ * real problem (missing or rejected API key) instead of claiming the provider
+ * has no balance endpoint.
+ */
+async function queryWorkbuddyGateway(
+  ctx: any,
+  baseURL: string | undefined,
+  configuredKeyEnv: string | undefined,
+): Promise<BalanceQueryResult | undefined> {
+  const statusUrl = statusUrlOf(baseURL)
+  if (statusUrl === undefined) return undefined
+
+  const candidates = [
+    ...(configuredKeyEnv === undefined ? [] : [configuredKeyEnv]),
+    ...WORKBUDDY_KEY_ENVS,
+  ]
+  const apiKey = await resolveAnyCredential(ctx, candidates)
+
+  const { status, body } = await fetchProviderJson(
+    statusUrl,
+    apiKey,
+    GATEWAY_PROBE_TIMEOUT_MS,
+  )
+  if (status === 200 && isWorkbuddyStatus(body)) {
+    return parseWorkbuddyStatus(body)
+  }
+
+  // `/status` is API-key protected, so a credential problem and "not this
+  // gateway" look identical from here.  `/healthz` is unauthenticated and names
+  // the service, which disambiguates the two.
+  const healthUrl = healthUrlOf(baseURL)
+  if (healthUrl !== undefined) {
+    const health = await fetchProviderJson(healthUrl, undefined, GATEWAY_PROBE_TIMEOUT_MS)
+    if (health.status === 200 && isWorkbuddyHealth(health.body)) {
+      if (apiKey === undefined) {
+        throw new Error(
+          "workbuddy2api 需要 API key：请为该 provider 配置 apiKeyEnv（如 WORKBUDDY_API_KEY）",
+        )
+      }
+      if (status === 401 || status === 403) {
+        throw new Error(`workbuddy2api 拒绝了 API key（HTTP ${status}）`)
+      }
+      throw new Error(`workbuddy2api /status 返回 HTTP ${status}`)
+    }
+  }
+
+  return undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +359,13 @@ export function apply(ctx: any): () => void {
           loginUrl,
         }
       }
+
+      // Last resort: the provider may be an OpenAI-compatible pool gateway
+      // (workbuddy2api) whose credits live on its own operational endpoint
+      // rather than on any OpenAI-style billing path.
+      const pooled = await queryWorkbuddyGateway(ctx, configuredBaseURL, configuredKeyEnv)
+      if (pooled !== undefined) return pooled
+
       return { queryable: false as const, reason: "no-balance-api" as const, provider: providerId }
     }
 

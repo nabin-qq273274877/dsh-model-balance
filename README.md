@@ -20,6 +20,7 @@
 | **OpenRouter** | `GET /api/v1/auth/key` | Credit 余额 ($) | ✅ 官方接口 |
 | **MiniMax** | `GET /v1/token_plan/remains` | 剩余额度 | ✅ 官方接口 |
 | **xAI / Grok** | `GET /v1/dashboard/billing/credit_grants` | Credit 余额 ($) | ✅ 官方接口 |
+| **WorkBuddy 反代网关**（workbuddy2api） | `GET /status`（按响应指纹自动识别） | 账号池积分 + 本日消耗（分） | ✅ 自动识别 |
 | **通义 Token Plan** | 百炼控制台 | 登录查看 | 🔗 需登录 |
 | **小米 MiMo** | 小米平台控制台 | 登录查看 | 🔗 需登录 |
 | **腾讯 TokenHub** | [腾讯云控制台监控页](https://console.cloud.tencent.com/tokenhub/monitor) | 跳转控制台查询 | 🔗 需登录 |
@@ -38,6 +39,15 @@
 <p align="center"><img src="docs/images/currency.png" alt="金额余额" width="720"></p>
 
 DeepSeek、StepFun、OpenRouter、xAI 等按金额计费的供应商，直接显示账户余额（点击刷新）。
+
+### 池化积分（账号池网关）
+
+像 [workbuddy2api](https://github.com/nabin-qq273274877/workbuddy2api) 这类「OpenAI 兼容网关 + 上游账号池」的部署，没有 OpenAI 风格的计费端点，但网关自己的 `GET /status` 会列出每个账号的剩余积分。插件通过**响应指纹**（`accounts[].uid` + `credits`、`daily_budget.used`、池计数）认出这类网关，再与 DSH 里该 provider 的 `baseURL` 拼出 `/status`（自动剥掉 OpenAI 习惯的 `/v1` 后缀），一次请求同时得到：
+
+- 胶囊：账号池剩余积分总量，单位「分」，例如 `17,496 分`
+- 悬停：`本日消耗 647 分 · 当前余额 17,496 分（点击刷新）`
+
+识别不依赖 provider ID，名字随便起（`workbuddy`、`workbuddy-mac-mini`…）都能认；API key 取该 provider 的 `apiKeyEnv`，未配置时回退尝试 `WORKBUDDY_API_KEY`、`WORKBUDDY_MAC_MINI_API_KEY`。数据口径是网关的签到快照 + 两次签到之间的本地估算扣减，`daily_budget.used` 按 CST 自然日重置；未签到的 global 账号积分为 0。
 
 ### 额度百分比
 
