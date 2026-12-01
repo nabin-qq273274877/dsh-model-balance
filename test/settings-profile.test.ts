@@ -87,6 +87,37 @@ describe("providerProfileIndex", () => {
     expect(providerProfileIndex(undefined).size).toBe(0)
   })
 
+  it("falls back to config.resolveConfigByPackage when describe() yields nothing", () => {
+    const settings = settingsWith({ describe: () => [] })
+    const config = {
+      resolveConfigByPackage(name: string) {
+        expect(name).toBe("@deepseek-ai/dsh-llm-pi-ai")
+        // Live Config keeps `providers` as a volatile reference read via get().
+        return {
+          providers: {
+            get: () => ({
+              workbuddy: { baseURL: "https://gw.example.cn/v1", apiKeyEnv: "WORKBUDDY_API_KEY" },
+            }),
+          },
+        }
+      },
+    }
+
+    expect(providerProfileIndex(settings, config).get("workbuddy")).toEqual({
+      baseURL: "https://gw.example.cn/v1",
+      apiKeyEnv: "WORKBUDDY_API_KEY",
+    })
+  })
+
+  it("accepts a plain providers object from resolveConfigByPackage", () => {
+    const config = {
+      resolveConfigByPackage: () => ({ providers: { wb: { baseURL: "http://127.0.0.1:7863/v1" } } }),
+    }
+    expect(providerProfileIndex(undefined, config).get("wb")).toEqual({
+      baseURL: "http://127.0.0.1:7863/v1",
+    })
+  })
+
   it("ignores empty or non-string fields", () => {
     const settings = settingsWith({
       describe: () => [

@@ -309,16 +309,19 @@ function indexProviderProfiles(into: Map<string, ProviderProfile>, providers: un
 /**
  * Index every provider profile DSH currently has configured.
  *
- * The live source is `settings.describe()`, which returns each profile entry's
- * **volatile** Config projection: `providers` is declared volatile on the
- * `llm-pi-ai` row, so its full dict (baseURL, apiKeyEnv, models, …) survives
- * that projection.  Older DSH releases instead exposed a `settings.get(ns)`
- * section accessor, kept here as a fallback.
+ * Three sources, in order of directness:
+ *  1. `settings.describe()` — each profile entry's **volatile** Config
+ *     projection. `providers` is declared volatile on the `llm-pi-ai` row, so
+ *     its full dict (baseURL, apiKeyEnv, models, …) survives that projection.
+ *  2. `config.resolveConfigByPackage('@deepseek-ai/dsh-llm-pi-ai')` — the live
+ *     Config object that activation received, where `providers` is a volatile
+ *     reference read through `get()`.
+ *  3. The older `settings.get(ns)` section accessor.
  *
  * The snapshot is reused for `SETTINGS_SNAPSHOT_TTL_MS` because `describe()`
  * walks every mounted entry, while a balance answer is cached far longer.
  */
-export function providerProfileIndex(settings: any): Map<string, ProviderProfile> {
+export function providerProfileIndex(settings: any, config?: any): Map<string, ProviderProfile> {
   const now = Date.now()
   if (providerProfiles !== undefined && now - providerProfiles.at <= SETTINGS_SNAPSHOT_TTL_MS) {
     return providerProfiles.byId
@@ -333,6 +336,21 @@ export function providerProfileIndex(settings: any): Map<string, ProviderProfile
       }
     } catch {
       /* one broken entry schema must not take the balance route down */
+    }
+  }
+
+  if (byId.size === 0 && typeof config?.resolveConfigByPackage === "function") {
+    try {
+      const synced = config.resolveConfigByPackage("@deepseek-ai/dsh-llm-pi-ai") as
+        | Record<string, any>
+        | undefined
+      const providers = synced?.providers
+      indexProviderProfiles(
+        byId,
+        typeof providers?.get === "function" ? providers.get() : providers,
+      )
+    } catch {
+      /* no activation of that package right now */
     }
   }
 
@@ -408,8 +426,11 @@ export function apply(ctx: any): () => void {
     // Read the provider's configured profile (baseURL / apiKeyEnv) out of the
     // live settings projection.
     const settings = ctx.settings ?? ctx.get?.("settings")
+    const config = ctx.config ?? ctx.get?.("config")
     const profile =
-      settings === undefined ? undefined : providerProfileIndex(settings).get(providerId)
+      settings === undefined && config === undefined
+        ? undefined
+        : providerProfileIndex(settings, config).get(providerId)
     const configuredBaseURL = profile?.baseURL
     let configuredKeyEnv = profile?.apiKeyEnv
 
