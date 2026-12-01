@@ -278,6 +278,83 @@ interface CacheEntry {
 // Plugin apply
 // ---------------------------------------------------------------------------
 
+/** The per-provider facts this plugin needs: where the provider lives and which key it uses. */
+interface ProviderProfile {
+  readonly baseURL?: string
+  readonly apiKeyEnv?: string
+}
+
+/** How long one settings snapshot is reused before re-reading it (ms). */
+const SETTINGS_SNAPSHOT_TTL_MS = 30_000
+
+let providerProfiles: { at: number; byId: Map<string, ProviderProfile> } | undefined
+
+/** Merge one `providers` dict into the index, keeping only the fields used here. */
+function indexProviderProfiles(into: Map<string, ProviderProfile>, providers: unknown): void {
+  if (providers === null || typeof providers !== "object") return
+  for (const [id, raw] of Object.entries(providers as Record<string, unknown>)) {
+    if (raw === null || typeof raw !== "object") continue
+    const entry = raw as Record<string, unknown>
+    into.set(id, {
+      ...(typeof entry.baseURL === "string" && entry.baseURL !== ""
+        ? { baseURL: entry.baseURL }
+        : {}),
+      ...(typeof entry.apiKeyEnv === "string" && entry.apiKeyEnv !== ""
+        ? { apiKeyEnv: entry.apiKeyEnv }
+        : {}),
+    })
+  }
+}
+
+/**
+ * Index every provider profile DSH currently has configured.
+ *
+ * The live source is `settings.describe()`, which returns each profile entry's
+ * **volatile** Config projection: `providers` is declared volatile on the
+ * `llm-pi-ai` row, so its full dict (baseURL, apiKeyEnv, models, …) survives
+ * that projection.  Older DSH releases instead exposed a `settings.get(ns)`
+ * section accessor, kept here as a fallback.
+ *
+ * The snapshot is reused for `SETTINGS_SNAPSHOT_TTL_MS` because `describe()`
+ * walks every mounted entry, while a balance answer is cached far longer.
+ */
+export function providerProfileIndex(settings: any): Map<string, ProviderProfile> {
+  const now = Date.now()
+  if (providerProfiles !== undefined && now - providerProfiles.at <= SETTINGS_SNAPSHOT_TTL_MS) {
+    return providerProfiles.byId
+  }
+
+  const byId = new Map<string, ProviderProfile>()
+
+  if (typeof settings?.describe === "function") {
+    try {
+      for (const descriptor of settings.describe() ?? []) {
+        indexProviderProfiles(byId, (descriptor as Record<string, any> | null)?.value?.providers)
+      }
+    } catch {
+      /* one broken entry schema must not take the balance route down */
+    }
+  }
+
+  if (typeof settings?.get === "function") {
+    for (const ns of ["llm-pi-ai", "llm"]) {
+      try {
+        indexProviderProfiles(byId, readSection(settings, ns)?.providers)
+      } catch {
+        /* namespace not present on this composition */
+      }
+    }
+  }
+
+  providerProfiles = { at: now, byId }
+  return byId
+}
+
+/** Drop the cached profile snapshot (tests, and after settings reloads). */
+export function resetProviderProfileCache(): void {
+  providerProfiles = undefined
+}
+
 /**
  * Host plugin body: mount the query route with its per-provider cache.
  */
@@ -328,21 +405,17 @@ export function apply(ctx: any): () => void {
       return queryAccountBalance(providerId, locale)
     }
 
-    // Read the provider's settings profile
-    const piAi = readSection(ctx.settings, "llm-pi-ai")
-    const profile = (piAi?.providers as Record<string, any> | undefined)?.[providerId]
-    const configuredBaseURL =
-      typeof profile?.baseURL === "string" && profile.baseURL !== ""
-        ? profile.baseURL
-        : undefined
-    let configuredKeyEnv =
-      typeof profile?.apiKeyEnv === "string" && profile.apiKeyEnv !== ""
-        ? profile.apiKeyEnv
-        : undefined
+    // Read the provider's configured profile (baseURL / apiKeyEnv) out of the
+    // live settings projection.
+    const settings = ctx.settings ?? ctx.get?.("settings")
+    const profile =
+      settings === undefined ? undefined : providerProfileIndex(settings).get(providerId)
+    const configuredBaseURL = profile?.baseURL
+    let configuredKeyEnv = profile?.apiKeyEnv
 
     // For deepseek-official, also check the llm-deepseek namespace
     if (configuredKeyEnv === undefined) {
-      const deepseek = readSection(ctx.settings, "llm-deepseek")
+      const deepseek = settings === undefined ? undefined : readSection(settings, "llm-deepseek")
       if (typeof deepseek?.apiKeyEnv === "string" && deepseek.apiKeyEnv !== "") {
         configuredKeyEnv = deepseek.apiKeyEnv
       }
@@ -452,14 +525,18 @@ export function apply(ctx: any): () => void {
     }
   }
 
-  const disposeRoute = ctx.webServer.register({
-    kind: "exact",
-    path: ROUTE_PATH,
-    handler,
-  })
+  // Register through ctx.effect so a plugin reload releases the route: calling
+  // `register` bare leaves it in the webserver table, and the next activation
+  // then fails with `duplicate exact route "/model-balance/query"`.
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: "exact",
+      path: ROUTE_PATH,
+      handler,
+    }),
+  )
 
   return () => {
-    disposeRoute()
     cache.clear()
   }
 }

@@ -18,8 +18,15 @@ interface RouteCall {
 /** Mount the real plugin body over a minimal host context and expose the route. */
 function mount(options: CtxOptions = {}) {
   let handler: any
+  const disposers: Array<() => void> = []
   const resolvedEnvs: string[] = []
   const ctx: any = {
+    // cordis runs every `ctx.effect` callback immediately and keeps its cleanup.
+    effect: (fn: () => any) => {
+      const cleanup = fn()
+      if (typeof cleanup === "function") disposers.push(cleanup)
+      return cleanup
+    },
     settings: { get: (ns: string) => options.settings?.[ns] },
     credentials: {
       resolve: async (ref: string) => {
@@ -30,7 +37,9 @@ function mount(options: CtxOptions = {}) {
     webServer: {
       register: (route: any) => {
         handler = route.handler
-        return () => {}
+        return () => {
+          handler = undefined
+        }
       },
     },
     get: (service: string) =>
@@ -56,7 +65,16 @@ function mount(options: CtxOptions = {}) {
       Promise.resolve(handler({ method: "GET", url, headers }, res)).catch(reject)
     })
 
-  return { call, dispose, resolvedEnvs }
+  return {
+    call,
+    dispose,
+    resolvedEnvs,
+    /** Simulate a fiber unload: cordis runs every collected effect cleanup. */
+    releaseRoutes: () => {
+      for (const cleanup of disposers.splice(0)) cleanup()
+    },
+    hasRoute: () => typeof handler === "function",
+  }
 }
 
 const WALLETS = {
@@ -178,5 +196,19 @@ describe("account provider route", () => {
     await call("/model-balance/query?provider=deepseek-account&refresh=1")
     expect(resolvedEnvs).toEqual([])
     dispose()
+  })
+})
+
+describe("route lifecycle", () => {
+  it("registers through ctx.effect so an unload releases the route", () => {
+    const harness = mount({ account: { getBalance: async () => WALLETS } })
+    expect(harness.hasRoute()).toBe(true)
+
+    // A fiber unload must drop the route: a later activation would otherwise
+    // fail with `duplicate exact route "/model-balance/query"`.
+    harness.releaseRoutes()
+    expect(harness.hasRoute()).toBe(false)
+
+    harness.dispose()
   })
 })
