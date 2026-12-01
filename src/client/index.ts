@@ -119,6 +119,87 @@ function formatCredits(value: number): string {
   return Math.round(value).toLocaleString("en-US")
 }
 
+/**
+ * Credits worth flagging, mirroring the currency pill's "low balance" tones.
+ *
+ * `CREDITS_WARN_BELOW` is a display threshold only: roughly three days at the
+ * observed ~700 credits/day, so the pill turns amber before the pool runs dry.
+ */
+const CREDITS_WARN_BELOW = 3_000
+
+function creditsTone(balance: number): "error" | "warn" | undefined {
+  if (balance <= 0) return "error"
+  if (balance < CREDITS_WARN_BELOW) return "warn"
+  return undefined
+}
+
+// ---------------------------------------------------------------------------
+// Credits hover card (inline styles: the injected sheet may lag a hot reload)
+// ---------------------------------------------------------------------------
+
+const PILL_WRAP_STYLE = { position: "relative" as const, display: "flex", flex: "none" }
+
+const HOVER_CARD_STYLE: Record<string, string | number> = {
+  position: "absolute",
+  bottom: "calc(100% + 8px)",
+  right: 0,
+  zIndex: 40,
+  minWidth: 200,
+  maxWidth: 340,
+  padding: "8px 10px",
+  borderRadius: 10,
+  background: "var(--dsw-alias-bg-overlay, #ffffff)",
+  border: "1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, .12))",
+  boxShadow: "0 8px 24px rgba(0, 0, 0, .14)",
+  color: "var(--dsw-alias-label-primary, #111111)",
+  fontSize: 12,
+  fontWeight: 400,
+  lineHeight: "18px",
+  whiteSpace: "nowrap",
+  textAlign: "left",
+  pointerEvents: "none",
+}
+
+const HOVER_CARD_HEAD_STYLE: Record<string, string | number> = {
+  paddingBottom: 6,
+  marginBottom: 6,
+  borderBottom: "1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, .12))",
+  color: "var(--dsw-alias-label-secondary)",
+}
+
+const HOVER_CARD_ROW_STYLE: Record<string, string | number> = {
+  display: "flex",
+  gap: 12,
+  alignItems: "center",
+  justifyContent: "space-between",
+}
+
+const HOVER_CARD_NAME_STYLE: Record<string, string | number> = {
+  display: "flex",
+  alignItems: "center",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  maxWidth: 210,
+}
+
+const HOVER_CARD_VALUE_STYLE: Record<string, string | number> = {
+  fontVariantNumeric: "tabular-nums",
+  color: "var(--dsw-alias-label-secondary)",
+}
+
+const REALM_ICON_STYLE: Record<string, string | number> = {
+  marginRight: 4,
+  fontSize: 11,
+  lineHeight: "1",
+}
+
+/** Marks which domain a pooled account belongs to (cn pool vs. global pool). */
+const REALM_ICONS: Record<string, string> = { cn: "🇨🇳", global: "🌏" }
+
+function realmIcon(realm: string): string {
+  return REALM_ICONS[realm] ?? "🌐"
+}
+
 // ---------------------------------------------------------------------------
 // DSH CSS injection
 // ---------------------------------------------------------------------------
@@ -127,15 +208,20 @@ const CSS = `.dshMb_root{height:28px;cursor:pointer;color:var(--dsw-alias-label-
 
 const TAG_ID = "dsh-model-balance/BalancePill.module.css"
 
-if (
-  typeof document !== "undefined" &&
-  document.querySelector(`style[data-plugin-css=${JSON.stringify(TAG_ID)}]`) === null
-) {
-  const tag = document.createElement("style")
-  tag.dataset.plugin = "dsh-model-balance"
-  tag.dataset.pluginCss = TAG_ID
-  tag.textContent = CSS
-  document.head.appendChild(tag)
+if (typeof document !== "undefined") {
+  const selector = `style[data-plugin-css=${JSON.stringify(TAG_ID)}]`
+  const existing = document.querySelector<HTMLStyleElement>(selector)
+  if (existing === null) {
+    const tag = document.createElement("style")
+    tag.dataset.plugin = "dsh-model-balance"
+    tag.dataset.pluginCss = TAG_ID
+    tag.textContent = CSS
+    document.head.appendChild(tag)
+  } else if (existing.textContent !== CSS) {
+    // Hot reload replaces this module but keeps the page: refresh the sheet so
+    // rules added since the first load (the hover card) actually apply.
+    existing.textContent = CSS
+  }
 }
 
 const CLS = {
@@ -219,6 +305,10 @@ function BalancePill(props: any) {
       : (state.groups.find((g: any) => g.id === provider)?.name ?? provider)
 
   const [query, setQuery] = useState<QueryState>({ status: "idle" })
+  // Hover state for the credits hover card. Driven by React events and styled
+  // inline on purpose: the injected stylesheet can lag behind a hot reload, and
+  // a hover card that silently misses its rules stretches the composer instead.
+  const [tipOpen, setTipOpen] = useState(false)
   const seqRef = useRef(0)
 
   const runQuery = useCallback(
@@ -445,35 +535,80 @@ function BalancePill(props: any) {
   // --- Pooled credits (workbuddy2api and similar gateways) ---
   if (value.kind === "credits") {
     const unit = value.unit === "" ? "分" : value.unit
-    const balanceText = t("credits.value", {
-      balance: formatCredits(value.balance),
-      unit,
-    })
+    const balance = formatCredits(value.balance)
     const todayText = value.todayUsed === undefined ? "—" : formatCredits(value.todayUsed)
-    const tone = value.balance <= 0 ? "error" : undefined
+    const tone = creditsTone(value.balance)
+    // Defensive: a cached answer from an older host half may carry a count
+    // instead of rows, and rendering must never throw the pill away.
+    const accounts: any[] = Array.isArray(value.accounts) ? value.accounts : []
 
     return h(
-      "button",
+      "div",
       {
-        type: "button",
-        className: CLS.root,
-        ...(tone !== undefined ? { "data-tone": tone } : {}),
-        title: t("tooltip.credits", {
-          provider: groupName,
-          today: todayText,
-          balance: formatCredits(value.balance),
-          unit,
-        }),
-        "aria-label": t("aria.credits", {
-          provider: groupName,
-          today: todayText,
-          balance: formatCredits(value.balance),
-          unit,
-        }),
-        onClick: () => runQuery(provider, true),
+        style: PILL_WRAP_STYLE,
+        onMouseEnter: () => setTipOpen(true),
+        onMouseLeave: () => setTipOpen(false),
       },
-      h("span", { className: CLS.icon }, h(CoinIcon, {})),
-      h("span", {}, balanceText),
+      h(
+        "button",
+        {
+          type: "button",
+          className: CLS.root,
+          ...(tone !== undefined ? { "data-tone": tone } : {}),
+          "aria-label": t("aria.credits", {
+            provider: groupName,
+            today: todayText,
+            balance,
+            unit,
+          }),
+          onClick: () => runQuery(provider, true),
+        },
+        h("span", { className: CLS.icon }, h(CoinIcon, {})),
+        h("span", {}, t("credits.value", { balance, unit })),
+      ),
+      // A self-drawn card rather than a `title`: the desktop shell does not
+      // reliably show native tooltips, and the per-account rows need layout.
+      tipOpen
+        ? h(
+            "div",
+            { style: HOVER_CARD_STYLE, role: "tooltip" },
+            h(
+              "div",
+              { style: HOVER_CARD_HEAD_STYLE },
+              t("tip.credits.head", { today: todayText, balance, unit }),
+            ),
+            accounts.map((account: any) =>
+              h(
+                "div",
+                { style: HOVER_CARD_ROW_STYLE, key: `${account.realm ?? ""}:${account.name}` },
+                h(
+                  "span",
+                  { style: HOVER_CARD_NAME_STYLE },
+                  account.realm === undefined
+                    ? null
+                    : h(
+                        "span",
+                        {
+                          style: REALM_ICON_STYLE,
+                          title: String(account.realm),
+                          "aria-label": String(account.realm),
+                        },
+                        realmIcon(String(account.realm)),
+                      ),
+                  account.name,
+                ),
+                h(
+                  "span",
+                  { style: HOVER_CARD_VALUE_STYLE },
+                  t("tip.credits.account", {
+                    credits: formatCredits(account.credits),
+                    unit,
+                  }),
+                ),
+              ),
+            ),
+          )
+        : null,
     )
   }
 
@@ -517,8 +652,8 @@ const zh: Record<string, string> = {
   "quota.window.weekly": "7d",
   "quota.window.hourly": "5h",
   "credits.value": "{balance} {unit}",
-  "tooltip.credits":
-    "{provider}：本日消耗 {today} {unit} · 当前余额 {balance} {unit}（点击刷新）",
+  "tip.credits.head": "本日消耗 {today} {unit} · 当前余额 {balance} {unit}",
+  "tip.credits.account": "{credits} {unit}",
   "aria.credits": "{provider} 当前余额 {balance} {unit}，本日消耗 {today} {unit}",
   "tooltip.loading": "正在查询 {provider} 余额…",
   "tooltip.currency": "{provider} 账户余额 ¥{balance}（点击刷新）",
@@ -546,8 +681,8 @@ const en: Record<string, string> = {
   "quota.window.weekly": "7d",
   "quota.window.hourly": "5h",
   "credits.value": "{balance} {unit}",
-  "tooltip.credits":
-    "{provider}: {today} {unit} spent today · {balance} {unit} left (click to refresh)",
+  "tip.credits.head": "{today} {unit} spent today · {balance} {unit} left",
+  "tip.credits.account": "{credits} {unit}",
   "aria.credits": "{provider} credits: {balance} {unit} left, {today} {unit} spent today",
   "tooltip.loading": "Querying {provider} balance…",
   "tooltip.currency": "{provider} account balance ¥{balance} (click to refresh)",

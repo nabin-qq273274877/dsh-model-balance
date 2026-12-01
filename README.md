@@ -44,8 +44,8 @@ DeepSeek、StepFun、OpenRouter、xAI 等按金额计费的供应商，直接显
 
 像 [workbuddy2api](https://github.com/nabin-qq273274877/workbuddy2api) 这类「OpenAI 兼容网关 + 上游账号池」的部署，没有 OpenAI 风格的计费端点，但网关自己的 `GET /status` 会列出每个账号的剩余积分。插件通过**响应指纹**（`accounts[].uid` + `credits`、`daily_budget.used`、池计数）认出这类网关，再与 DSH 里该 provider 的 `baseURL` 拼出 `/status`（自动剥掉 OpenAI 习惯的 `/v1` 后缀），一次请求同时得到：
 
-- 胶囊：账号池剩余积分总量，单位「分」，例如 `17,496 分`
-- 悬停：`本日消耗 647 分 · 当前余额 17,496 分（点击刷新）`
+- 胶囊：账号池剩余积分总量，单位「分」，例如 `17,496 分`；低于 3000 分转琥珀色、归零转红，与金额类供应商的低余额提示同口径
+- 悬停卡片：顶部一行「本日消耗 647 分 · 当前余额 17,496 分」，下面按余额从高到低列出每个号，名字前的 🇨🇳 / 🌏 图标区分国内域（cn）与海外域（global）
 
 识别不依赖 provider ID，名字随便起（`workbuddy`、`workbuddy-mac-mini`…）都能认；API key 取该 provider 的 `apiKeyEnv`，未配置时回退尝试 `WORKBUDDY_API_KEY`、`WORKBUDDY_MAC_MINI_API_KEY`。数据口径是网关的签到快照 + 两次签到之间的本地估算扣减，`daily_budget.used` 按 CST 自然日重置；未签到的 global 账号积分为 0。
 

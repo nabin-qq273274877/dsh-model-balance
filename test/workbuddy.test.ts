@@ -100,14 +100,33 @@ describe("isWorkbuddyHealth", () => {
 describe("parseWorkbuddyStatus", () => {
   it("sums pooled credits and reads the current day's spend", () => {
     const result = parseWorkbuddyStatus(STATUS)
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       queryable: true,
       kind: "credits",
       unit: "分",
       balance: 6353,
       todayUsed: 588,
-      accounts: 3,
     })
+    expect(result.queryable && result.kind === "credits" ? result.accounts?.length : 0).toBe(3)
+  })
+
+  it("lists each pooled account, largest first, with realm and uid fallback", () => {
+    const result = parseWorkbuddyStatus({
+      accounts: [
+        { uid: "aaaaaaaa-1", nickname: "", realm: "global", credits: 0 },
+        { uid: "bbbbbbbb-2", nickname: "石大先生", realm: "cn", credits: 3014 },
+        { uid: "cccccccc-3", nickname: "元物", realm: "cn", credits: 3339 },
+      ],
+      total: 3,
+      healthy: 3,
+      daily_budget: { used: 12.6 },
+    })
+    if (result.kind !== "credits") throw new Error("expected credits result")
+    expect(result.accounts).toEqual([
+      { name: "元物", realm: "cn", credits: 3339 },
+      { name: "石大先生", realm: "cn", credits: 3014 },
+      { name: "aaaaaaaa", realm: "global", credits: 0 },
+    ])
   })
 
   it("clamps negative totals to zero", () => {

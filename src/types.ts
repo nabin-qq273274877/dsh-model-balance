@@ -43,12 +43,26 @@ export interface QuotaResult {
 }
 
 /**
+ * One pooled account inside a credits answer.
+ *
+ * The pill's hover card lists these, so an operator can see which account
+ * holds the balance without opening the gateway console.
+ */
+export interface CreditsAccount {
+  /** Gateway nickname, falling back to a short uid when the pool names it nothing. */
+  readonly name: string
+  /** Realm the account belongs to (`cn` / `global`), when the gateway reports one. */
+  readonly realm?: string
+  readonly credits: number
+}
+
+/**
  * A balance query that returned pooled account credits rather than money.
  *
  * Used by OpenAI-compatible gateways that front a pool of upstream accounts and
  * report the credits each account has left (e.g. a workbuddy2api deployment).
  * The pill renders the amount with `unit` ("分" for workbuddy2api) and the
- * tooltip also shows the credits consumed during the current gateway day.
+ * hover card also shows the credits consumed during the current gateway day.
  */
 export interface CreditsResult {
   readonly queryable: true
@@ -59,8 +73,8 @@ export interface CreditsResult {
   readonly balance: number
   /** Credits consumed during the gateway's current day (CST for workbuddy2api). */
   readonly todayUsed?: number
-  /** Number of pooled accounts contributing to `balance`. */
-  readonly accounts?: number
+  /** Pooled accounts, largest balance first. */
+  readonly accounts?: readonly CreditsAccount[]
 }
 
 /** The provider has no API-level balance endpoint. */

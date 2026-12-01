@@ -44,8 +44,8 @@ DeepSeek, StepFun, OpenRouter, xAI, etc. show the account balance directly (clic
 
 Deployments such as [workbuddy2api](https://github.com/nabin-qq273274877/workbuddy2api) put an OpenAI-compatible gateway in front of a pool of upstream accounts. They have no OpenAI-style billing endpoint, but the gateway's own `GET /status` lists the credits every pooled account has left. The plugin recognises such a gateway by **response fingerprint** (`accounts[].uid` + `credits`, `daily_budget.used`, pool counters) and derives `/status` from the provider's DSH `baseURL` (stripping the OpenAI-style `/v1` suffix), so one request yields both figures:
 
-- Pill: total remaining credits, unit 分, e.g. `17,496 分`
-- Hover: `647 分 spent today · 17,496 分 left (click to refresh)`
+- Pill: total remaining credits, unit 分, e.g. `17,496 分`; amber below 3,000 and red at zero, matching the low-balance tones used for money
+- Hover card: `647 分 spent today · 17,496 分 left` on top, then every pooled account sorted by balance, with a 🇨🇳 / 🌏 icon before the name marking the cn or global domain
 
 Detection never depends on the provider ID, so any name (`workbuddy`, `workbuddy-mac-mini`, …) works. The API key comes from that provider's `apiKeyEnv`, falling back to `WORKBUDDY_API_KEY` / `WORKBUDDY_MAC_MINI_API_KEY`. The figures are the gateway's check-in snapshot plus local estimated deduction between check-ins; `daily_budget.used` resets on the CST calendar day, and global accounts that never check in report 0.
 

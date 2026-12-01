@@ -17,7 +17,7 @@
  * at the gateway root.  `gatewayRootOf` reconciles the two.
  */
 
-import type { CreditsResult } from "../types.js"
+import type { CreditsAccount, CreditsResult } from "../types.js"
 
 /** Trailing OpenAI-style API version segment (`/v1`, `/v2`, …). */
 const VERSION_SEGMENT = /\/v\d+$/i
@@ -92,7 +92,8 @@ export function isWorkbuddyHealth(body: unknown): boolean {
 }
 
 /**
- * Sum the pool's remaining credits and read the current day's spend.
+ * Sum the pool's remaining credits, read the current day's spend, and keep the
+ * per-account detail the hover card lists.
  *
  * Throws when the document fails the fingerprint check: the caller uses that
  * to fall through to the ordinary "no balance API" answer instead of showing a
@@ -103,12 +104,24 @@ export function parseWorkbuddyStatus(body: unknown): CreditsResult {
     throw new Error("unexpected workbuddy2api /status response")
   }
   const root = body as {
-    accounts: Array<{ credits: number }>
+    accounts: Array<{ uid: string; nickname?: unknown; realm?: unknown; credits: number }>
     daily_budget: { used: number }
   }
 
   let balance = 0
-  for (const account of root.accounts) balance += account.credits
+  const accounts: CreditsAccount[] = []
+  for (const account of root.accounts) {
+    balance += account.credits
+    const nickname = typeof account.nickname === "string" ? account.nickname.trim() : ""
+    accounts.push({
+      // Unnamed pooled accounts fall back to a short uid so the row stays identifiable.
+      name: nickname === "" ? account.uid.slice(0, 8) : nickname,
+      ...(typeof account.realm === "string" && account.realm !== "" ? { realm: account.realm } : {}),
+      credits: Math.max(0, Math.round(account.credits)),
+    })
+  }
+  // Largest balance first: the hover card is read top-down for "who has credits".
+  accounts.sort((a, b) => b.credits - a.credits)
 
   return {
     queryable: true,
@@ -116,6 +129,6 @@ export function parseWorkbuddyStatus(body: unknown): CreditsResult {
     unit: "分",
     balance: Math.max(0, Math.round(balance)),
     todayUsed: Math.max(0, Math.round(root.daily_budget.used)),
-    accounts: root.accounts.length,
+    accounts,
   }
 }
