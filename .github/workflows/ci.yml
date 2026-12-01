@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     tags: ["v*"]
+  # 手动补发：Token 过期、或想对 master 当前版本重新发布时用。
+  # 发布走 npm Trusted Publishing（OIDC），不依赖任何长期 token。
+  workflow_dispatch:
 
 jobs:
   # 守卫：仅当 v* tag 指向 master 分支时，后续 job 才真正执行。
@@ -22,10 +25,10 @@ jobs:
         run: |
           if git merge-base --is-ancestor "$GITHUB_SHA" "origin/master"; then
             echo "onMain=true" >> "$GITHUB_OUTPUT"
-            echo "tag $GITHUB_REF_NAME is on master"
+            echo "run ${GITHUB_SHA} is on master"
           else
             echo "onMain=false" >> "$GITHUB_OUTPUT"
-            echo "tag $GITHUB_REF_NAME is NOT on master; skipping CI"
+            echo "run ${GITHUB_SHA} is NOT on master; skipping CI"
           fi
 
   build-and-test:
@@ -77,7 +80,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
 
-      # 发布仍走 npm（provenance 需要），依赖已由 pnpm 装好
+      # 发布走 npm Trusted Publishing（OIDC），不需要任何长期 token：
+      # 上方 id-token: write 让 npm 向 registry 换取一次性发布凭据。
+      # 前提：npm 包设置里的 Trusted publisher 已登记本仓库 + 本 workflow 文件，
+      # 且这里**不要**再传 NODE_AUTH_TOKEN（否则 npm 会走 token 认证）。
+      #
+      # Trusted Publishing 要求 npm >= 11.5.1；Node 22 自带 npm 10.x，先升级。
+      - run: npm install -g npm@latest
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
