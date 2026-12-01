@@ -76,12 +76,23 @@ function parseQuery(reqUrl: string): {
   }
 }
 
-function sendJson(res: any, status: number, body: unknown): void {
-  res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
+/**
+ * Answer with one JSON document.
+ *
+ * The route is registered as a **resource** (Fetch `Request` → `Response`), not
+ * as a Node `(req, res)` handler: the desktop app reaches plugin routes through
+ * its `dsh-app://` protocol, which reads resources in Fetch form. A Node-style
+ * handler answers plain HTTP but looks absent from that protocol (HTTP 404 in
+ * the pill).
+ */
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+    },
   })
-  res.end(JSON.stringify(body))
 }
 
 /** Read a settings namespace defensively (never throws). */
@@ -120,10 +131,16 @@ async function fetchProviderJson(
 /**
  * Reduce the requesting UI's `Accept-Language` to the Platform wire locale.
  * Only the language of Platform-authored messages depends on it.
+ *
+ * Accepts both a Fetch `Request` (Headers object) and a Node request (plain
+ * header record), because the same route is reachable through both carriers.
  */
-function wireLocale(req: any): string {
-  const header = req?.headers?.["accept-language"]
-  return typeof header === "string" && header.trim().toLowerCase().startsWith("zh")
+function wireLocale(request: any): string {
+  const raw =
+    typeof request?.headers?.get === "function"
+      ? request.headers.get("accept-language")
+      : request?.headers?.["accept-language"]
+  return typeof raw === "string" && raw.trim().toLowerCase().startsWith("zh")
     ? "zh_CN"
     : "en_US"
 }
@@ -278,6 +295,42 @@ interface CacheEntry {
 // Plugin apply
 // ---------------------------------------------------------------------------
 
+/**
+ * Read an optional Host service without letting an un-injected key throw.
+ *
+ * Cordis exposes a service through a getter that rejects access when the plugin
+ * did not declare it in `inject` ("cannot get property X without inject"), so
+ * `ctx.someService` is not a safe feature probe; `ctx.get(name)` returns
+ * undefined instead.  Balance queries must degrade, never fail, when a service
+ * is absent.
+ */
+function optionalService(ctx: any, key: string): any {
+  try {
+    const direct = ctx?.[key]
+    if (direct !== undefined) return direct
+  } catch {
+    /* the service is not injected into this context */
+  }
+  try {
+    return typeof ctx?.get === "function" ? ctx.get(key) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Set once per process: a missing profile is reported through the log, not the pill. */
+let profileMissReported = false
+
+/** Emit one diagnostic through the Host logger when that logger is available. */
+function logDiagnostic(ctx: any, message: string): void {
+  try {
+    const logger = ctx?.logger
+    if (typeof logger?.warn === "function") logger.warn(`[model-balance] ${message}`)
+  } catch {
+    /* logging must never break the balance route */
+  }
+}
+
 /** The per-provider facts this plugin needs: where the provider lives and which key it uses. */
 interface ProviderProfile {
   readonly baseURL?: string
@@ -425,12 +478,24 @@ export function apply(ctx: any): () => void {
 
     // Read the provider's configured profile (baseURL / apiKeyEnv) out of the
     // live settings projection.
-    const settings = ctx.settings ?? ctx.get?.("settings")
-    const config = ctx.config ?? ctx.get?.("config")
-    const profile =
+    const settings = optionalService(ctx, "settings")
+    const config = optionalService(ctx, "config")
+    const index =
       settings === undefined && config === undefined
         ? undefined
-        : providerProfileIndex(settings, config).get(providerId)
+        : providerProfileIndex(settings, config)
+    const profile = index?.get(providerId)
+
+    // One diagnostic per process: an unknown provider id and an empty settings
+    // index both look like "no base URL" from the outside, and telling them
+    // apart takes a log line (the pill can only show the absence).
+    if (profile === undefined && !profileMissReported) {
+      profileMissReported = true
+      logDiagnostic(
+        ctx,
+        `provider "${providerId}" 不在 DSH 配置索引中；已索引 ${String(index?.size ?? 0)} 个：${[...(index?.keys() ?? [])].join(", ") || "(空)"}`,
+      )
+    }
     const configuredBaseURL = profile?.baseURL
     let configuredKeyEnv = profile?.apiKeyEnv
 
@@ -480,23 +545,22 @@ export function apply(ctx: any): () => void {
     return strategy.parse(body)
   }
 
-  const handler = async (req: any, res: any): Promise<void> => {
+  /** Answer one balance query; the same resource serves HTTP and the app protocol. */
+  const handler = async (request: Request): Promise<Response> => {
     try {
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        sendJson(res, 405, {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return jsonResponse(405, {
           ok: false,
           error: { code: "method-not-allowed", message: "GET only" },
         })
-        return
       }
 
-      const { provider, refresh } = parseQuery(req.url ?? "/")
+      const { provider, refresh } = parseQuery(request.url ?? "/")
       if (provider === null) {
-        sendJson(res, 400, {
+        return jsonResponse(400, {
           ok: false,
           error: { code: "bad-request", message: "missing provider" },
         })
-        return
       }
 
       // Cache check
@@ -506,13 +570,12 @@ export function apply(ctx: any): () => void {
         cached !== undefined &&
         Date.now() - cached.at < (cached.ok ? OK_TTL_MS : ERROR_TTL_MS)
       ) {
-        sendJson(res, 200, cached.envelope)
-        return
+        return jsonResponse(200, cached.envelope)
       }
 
       let envelope: BalanceResponse
       try {
-        const value = await queryProvider(provider, wireLocale(req))
+        const value = await queryProvider(provider, wireLocale(request))
         envelope = { ok: true, value }
       } catch (error: unknown) {
         envelope = {
@@ -526,34 +589,32 @@ export function apply(ctx: any): () => void {
 
       cache.set(provider, {
         at: Date.now(),
-        ok: (envelope as any).ok === true,
+        ok: envelope.ok === true,
         envelope,
       })
 
-      sendJson(res, 200, envelope)
+      return jsonResponse(200, envelope)
     } catch (error: unknown) {
-      try {
-        sendJson(res, 500, {
-          ok: false,
-          error: {
-            code: "internal",
-            message: error instanceof Error ? error.message : String(error),
-          },
-        })
-      } catch {
-        /* connection already gone */
-      }
+      return jsonResponse(500, {
+        ok: false,
+        error: {
+          code: "internal",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      })
     }
   }
 
   // Register through ctx.effect so a plugin reload releases the route: calling
   // `register` bare leaves it in the webserver table, and the next activation
   // then fails with `duplicate exact route "/model-balance/query"`.
+  // A **resource** route (Fetch Request → Response) rather than a Node handler:
+  // the desktop app reaches plugin routes through its `dsh-app://` protocol.
   ctx.effect(() =>
     ctx.webServer.register({
       kind: "exact",
       path: ROUTE_PATH,
-      handler,
+      resource: handler,
     }),
   )
 

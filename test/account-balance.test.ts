@@ -36,7 +36,9 @@ function mount(options: CtxOptions = {}) {
     },
     webServer: {
       register: (route: any) => {
-        handler = route.handler
+        // The plugin registers a resource (Fetch Request → Response); the desktop
+        // app protocol reads exactly that shape.
+        handler = route.resource
         return () => {
           handler = undefined
         }
@@ -47,23 +49,10 @@ function mount(options: CtxOptions = {}) {
   }
   const dispose = apply(ctx)
 
-  const call = (url: string, headers: Record<string, string> = {}): Promise<RouteCall> =>
-    new Promise((resolve, reject) => {
-      const res: any = {
-        status: 0,
-        writeHead(status: number) {
-          this.status = status
-        },
-        end(chunk: string) {
-          try {
-            resolve({ status: this.status, body: JSON.parse(chunk) })
-          } catch (error) {
-            reject(error)
-          }
-        },
-      }
-      Promise.resolve(handler({ method: "GET", url, headers }, res)).catch(reject)
-    })
+  const call = async (url: string, headers: Record<string, string> = {}): Promise<RouteCall> => {
+    const response: any = await handler(new Request(`http://localhost${url}`, { headers }))
+    return { status: response.status, body: await response.json() }
+  }
 
   return {
     call,
