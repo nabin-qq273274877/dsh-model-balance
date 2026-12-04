@@ -255,15 +255,6 @@ interface QueryState {
   message?: string
 }
 
-/**
- * Fallback selector hook for DSH builds whose slot scope withholds one of the
- * turn-activity sources.  It calls no hook of its own, so using it keeps this
- * component's hook order stable.
- */
-function useAbsentSelector(_selector?: unknown): undefined {
-  return undefined
-}
-
 /** Selector for the authoritative "a turn is in flight" bit. */
 function selectRunning(snapshot: any): boolean {
   return snapshot?.running === true
@@ -303,7 +294,7 @@ function takeTurnEnded(key: string, active: boolean): boolean {
  *    (both snapshots expose the authoritative `running` bit)
  *  - `session`: legacy owner share kept as a fallback for older builds
  */
-function BalancePill(props: any) {
+function PillBody(props: any) {
   const { directory, t, load } = props
   const { useSyncExternalStore, useState, useRef, useEffect, useCallback } = React
 
@@ -314,27 +305,13 @@ function BalancePill(props: any) {
   const getSnapshot = useCallback(() => directory?.getSnapshot(), [directory])
   const state = useSyncExternalStore(subscribe, getSnapshot)
 
-  // Turn-activity sources, most authoritative first.  A DSH build may provide
-  // only some of them (or none at all), so every candidate is called
-  // unconditionally and OR-ed: a missing source then contributes nothing instead
-  // of pinning the bit to `false`, which is what made the end-of-turn refresh
-  // vanish silently.
-  const useSessionHook =
-    typeof props.useSession === "function" ? props.useSession : useAbsentSelector
-  const useSessionStatusHook =
-    typeof props.useSessionStatus === "function" ? props.useSessionStatus : useAbsentSelector
+  // Turn activity is resolved by the outer component and handed down as a plain
+  // boolean: calling the slot's selector hooks conditionally from in here would
+  // change how many hooks run between renders ("Rendered more hooks than during
+  // the previous render") whenever a slot standard prop appears with the same id.
+  const running = props.running === true
   const sessionId: string | undefined =
     typeof props.sessionId === "string" ? props.sessionId : undefined
-  const sessionIdRef = useRef(sessionId)
-  sessionIdRef.current = sessionId
-  const statusSelector = useCallback(
-    (statusMap: any) => selectStatusRunning(statusMap, sessionIdRef.current),
-    [],
-  )
-  const running =
-    useSessionHook(selectRunning) === true ||
-    useSessionStatusHook(statusSelector) === true ||
-    props.session?.running === true
   const current = state?.current ?? null
   const provider: string | null = current?.provider ?? null
 
@@ -359,20 +336,6 @@ function BalancePill(props: any) {
     return () => window.clearTimeout(timer)
   }, [provider, load])
 
-  // Which turn-activity sources this DSH build actually hands the slot.  Left on
-  // `window` (not logged) so a "balance stopped auto-refreshing" report can be
-  // diagnosed from the page console without a rebuild.
-  useEffect(() => {
-    try {
-      ;(globalThis as any).__mbTurnDiagnostics = {
-        sessionHook: typeof props.useSession,
-        statusHook: typeof props.useSessionStatus,
-        sessionId,
-      }
-    } catch {
-      /* a frozen global must not break rendering */
-    }
-  }, [props.useSession, props.useSessionStatus, sessionId])
   const groupName =
     provider === null
       ? ""
@@ -551,7 +514,22 @@ function BalancePill(props: any) {
     )
   }
 
-  const value = query.value!
+  const value = query.value
+  if (value === null || value === undefined || typeof value !== "object") {
+    return h(
+      "button",
+      {
+        type: "button",
+        className: CLS.root,
+        "data-tone": "error",
+        title: t("tooltip.error", { message: "empty answer" }),
+        "aria-label": t("aria.error", { message: "empty answer" }),
+        onClick: () => runQuery(provider, true),
+      },
+      h("span", { className: CLS.icon }, h(WarnIcon, {})),
+      h("span", {}, t("pill.error")),
+    )
+  }
 
   // --- Unqueryable ---
   if (value.queryable === false) {
@@ -843,6 +821,91 @@ const en: Record<string, string> = {
 }
 
 // ---------------------------------------------------------------------------
+// Turn activity probe
+// ---------------------------------------------------------------------------
+
+/**
+ * Read one slot selector hook and report whether a turn is in flight.
+ *
+ * This lives in its own component on purpose: the parent mounts it only when the
+ * slot actually hands that hook over, so the hook count of the component that
+ * owns those hooks never changes between renders.
+ */
+function TurnSignalProbe(props: any): null {
+  const active = props.hook(props.selector) === true
+  const onChange = props.onChange
+  React.useEffect(() => {
+    onChange(active)
+  }, [active, onChange])
+  return null
+}
+
+/**
+ * Resolve turn activity from every source the slot offers, then render the pill.
+ *
+ * Sources are OR-ed: a build that withholds one of them contributes nothing
+ * instead of pinning the bit to `false`, which is what made the end-of-turn
+ * refresh vanish silently. Each source is read inside its own probe component so
+ * a prop appearing or disappearing can never break this component's hook order.
+ */
+function BalancePill(props: any) {
+  const { useState, useRef, useEffect, useCallback } = React
+  const [sessionRunning, setSessionRunning] = useState(false)
+  const [statusRunning, setStatusRunning] = useState(false)
+
+  const sessionId: string | undefined =
+    typeof props.sessionId === "string" ? props.sessionId : undefined
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
+  const statusSelector = useCallback(
+    (statusMap: any) => selectStatusRunning(statusMap, sessionIdRef.current),
+    [],
+  )
+
+  const sessionHook = typeof props.useSession === "function" ? props.useSession : undefined
+  const statusHook =
+    typeof props.useSessionStatus === "function" ? props.useSessionStatus : undefined
+
+  // Which turn-activity sources this DSH build actually hands the slot. Left on
+  // `window` (not logged) so a "balance stopped auto-refreshing" report can be
+  // diagnosed from the page console without a rebuild.
+  useEffect(() => {
+    try {
+      ;(globalThis as any).__mbTurnDiagnostics = {
+        sessionHook: typeof props.useSession,
+        statusHook: typeof props.useSessionStatus,
+        sessionId,
+      }
+    } catch {
+      /* a frozen global must not break rendering */
+    }
+  }, [props.useSession, props.useSessionStatus, sessionId])
+
+  const running =
+    sessionRunning || statusRunning || props.session?.running === true
+
+  return h(
+    React.Fragment,
+    null,
+    sessionHook === undefined
+      ? null
+      : h(TurnSignalProbe, {
+          hook: sessionHook,
+          selector: selectRunning,
+          onChange: setSessionRunning,
+        }),
+    statusHook === undefined
+      ? null
+      : h(TurnSignalProbe, {
+          hook: statusHook,
+          selector: statusSelector,
+          onChange: setStatusRunning,
+        }),
+    h(PillBody, { ...props, running }),
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Render guard
 // ---------------------------------------------------------------------------
 
@@ -855,16 +918,26 @@ const en: Record<string, string> = {
  * on `window.__mbLastError` for diagnosis.
  */
 function createPillBoundary(): any {
-  return class PillBoundary extends React.Component<any, { failed: boolean }> {
-    state = { failed: false }
+  return class PillBoundary extends React.Component<
+    any,
+    { failed: boolean; detail: string }
+  > {
+    state = { failed: false, detail: "" }
 
-    static getDerivedStateFromError(): { failed: boolean } {
-      return { failed: true }
+    static getDerivedStateFromError(error: unknown): { failed: boolean; detail: string } {
+      const detail =
+        error instanceof Error
+          ? `${error.name}: ${error.message}`
+          : String(error ?? "unknown error")
+      return { failed: true, detail }
     }
 
     componentDidCatch(error: unknown): void {
       try {
         ;(globalThis as any).__mbLastError = String((error as any)?.stack ?? error)
+        if (typeof console !== "undefined" && typeof console.error === "function") {
+          console.error("[model-balance] pill render failed:", error)
+        }
       } catch {
         /* diagnostics must never throw */
       }
@@ -872,17 +945,26 @@ function createPillBoundary(): any {
 
     render(): any {
       if (this.state.failed) {
+        // The failure reason is shown inline on purpose: the desktop shell does
+        // not reliably show native tooltips, and a bare "unavailable" pill gives
+        // the reporter nothing to pass on.
+        const detail = this.state.detail.slice(0, 90)
         return h(
           "button",
           {
             type: "button",
             className: CLS.root,
             "data-tone": "error",
-            title: "余额组件出错，点击重试",
-            "aria-label": "余额组件出错，点击重试",
-            onClick: () => this.setState({ failed: false }),
+            title: `余额组件出错：${detail}（点击重试）`,
+            "aria-label": `余额组件出错：${detail}（点击重试）`,
+            onClick: () => this.setState({ failed: false, detail: "" }),
           },
           h("span", {}, "余额不可用"),
+          h(
+            "span",
+            { style: { fontSize: 11, opacity: 0.75, marginLeft: 6 } },
+            detail,
+          ),
         )
       }
       return this.props.children
