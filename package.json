@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-balance",
-  "version": "0.2.2",
+  "version": "0.2.0",
   "description": "Multi-provider account balance display for the DeepSeek Harness Web GUI. Queries real billing APIs (DeepSeek, StepFun, Kimi Coding, OpenRouter, MiniMax, xAI) and auto-detects OpenAI-compatible pool gateways such as workbuddy2api, showing balance, quota or pooled credits in front of the model selector. Providers without an API-level balance endpoint show a clear 'Balance unavailable' state.",
   "type": "module",
   "main": "lib/index.js",
