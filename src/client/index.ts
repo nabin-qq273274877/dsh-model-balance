@@ -355,6 +355,22 @@ function BalancePill(props: any) {
   useEffect(() => {
     load?.()
   }, [load])
+
+  // Which turn-activity sources this DSH build actually hands the slot.  Left on
+  // `window` (not logged) so a "balance stopped auto-refreshing" report can be
+  // diagnosed from the page console without a rebuild.
+  useEffect(() => {
+    try {
+      ;(globalThis as any).__mbTurnDiagnostics = {
+        sessionHook: typeof props.useSession,
+        statusHook: typeof props.useSessionStatus,
+        chatHook: typeof props.useChat,
+        sessionId,
+      }
+    } catch {
+      /* a frozen global must not break rendering */
+    }
+  }, [props.useSession, props.useSessionStatus, props.useChat, sessionId])
   const groupName =
     provider === null
       ? ""

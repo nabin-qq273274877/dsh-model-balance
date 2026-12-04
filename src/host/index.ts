@@ -13,7 +13,10 @@
  * Providers without a known API-key-level billing endpoint answer
  * `{queryable:false}` so the client pill can show the appropriate state.
  *
- * Results are cached briefly (60 s success / 15 s error) per provider;
+ * Results are cached briefly (15 s success / 15 s error) per provider, only to
+ * collapse concurrent reads: the client asks for fresh data on every refresh
+ * trigger, and a one-minute-old answer is exactly what made the pill look
+ * stale after a turn.
  * `refresh=1` bypasses the cache read (manual retry and end-of-turn refresh).
  */
 
@@ -40,8 +43,8 @@ export const inject = ["webServer", "settings", "credentials"] as const
 /** Route path the client pill queries. */
 const ROUTE_PATH = "/model-balance/query"
 
-/** How long a successful provider answer is reused (ms). */
-const OK_TTL_MS = 60_000
+/** How long a successful provider answer is reused (ms). Short on purpose: it only dedupes concurrent reads. */
+const OK_TTL_MS = 15_000
 /** How long a failed provider answer is reused (ms). */
 const ERROR_TTL_MS = 15_000
 /** Provider request timeout (ms). */

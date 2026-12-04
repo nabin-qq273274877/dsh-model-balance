@@ -80,7 +80,7 @@ Providers with neither an API endpoint nor a public console entry.
 ```
 
 - **Browser**: renders the pill, triggers queries on model switch / turn end / periodic poll / click
-- **Host route** (`/model-balance/query`): resolves the provider's credential from DSH Credentials, queries the billing API, caches results (60s success / 15s error)
+- **Host route** (`/model-balance/query`): resolves the provider's credential from DSH Credentials, queries the billing API, caches results (15s success / 15s error, only to dedupe concurrent reads)
 - **Official sign-in accounts**: routes such as `deepseek-account` carry no API key (they authenticate with a sign-in grant), so the Host reads the DeepSeek Platform wallet (recharge + granted balance) through the DSH account service instead; the pill asks for a sign-in when no grant is stored
 - **No credentials leak**: neither API keys nor sign-in grants reach the browser
 

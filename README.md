@@ -80,7 +80,7 @@ Kimi Coding 同时显示「7 天周额度」与「5 小时速率额度」的剩�
 ```
 
 - **浏览器**：渲染胶囊，在模型切换 / 对话结束 / 定时轮询 / 点击时触发查询
-- **宿主路由**（`/model-balance/query`）：从 DSH Credentials 解析供应商凭据，查询计费 API，缓存结果（成功 60 秒 / 失败 15 秒）
+- **宿主路由**（`/model-balance/query`）：从 DSH Credentials 解析供应商凭据，查询计费 API，缓存结果（成功 15 秒 / 失败 15 秒，仅用于合并并发请求）
 - **官方登录账号**：`deepseek-account` 这类路由没有 API Key（认证走登录凭据），宿主改为调用 DSH 账号服务读取 DeepSeek Platform 钱包（充值余额 + 赠金）；未登录时胶囊显示「点击登录查看」
 - **凭据安全**：API Key 与登录凭据都不会到达浏览器
 
