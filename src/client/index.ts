@@ -277,16 +277,6 @@ function selectStatusRunning(statusMap: any, sessionId: string | undefined): boo
 }
 
 /**
- * Selector for an assistant reply that is still streaming.
- *
- * When neither session snapshot is reachable this is the remaining client-side
- * turn signal; it flips to false once the turn's reply settles.
- */
-function selectStreaming(chat: any): boolean {
-  return chat?.legacy?.partial != null
-}
-
-/**
  * Last observed turn activity per session, kept at module scope on purpose.
  *
  * The composer can remount the pill (a replacement session binding does exactly
@@ -333,8 +323,6 @@ function BalancePill(props: any) {
     typeof props.useSession === "function" ? props.useSession : useAbsentSelector
   const useSessionStatusHook =
     typeof props.useSessionStatus === "function" ? props.useSessionStatus : useAbsentSelector
-  const useChatHook =
-    typeof props.useChat === "function" ? props.useChat : useAbsentSelector
   const sessionId: string | undefined =
     typeof props.sessionId === "string" ? props.sessionId : undefined
   const sessionIdRef = useRef(sessionId)
@@ -346,15 +334,30 @@ function BalancePill(props: any) {
   const running =
     useSessionHook(selectRunning) === true ||
     useSessionStatusHook(statusSelector) === true ||
-    useChatHook(selectStreaming) === true ||
     props.session?.running === true
   const current = state?.current ?? null
-  const provider: string | null = current === null ? null : current.provider
+  const provider: string | null = current?.provider ?? null
 
-  // Load the directory on mount so `current` is populated (host does not push it)
+  // Load the directory on mount so `current` is populated (host does not push it),
+  // and keep retrying while it is still empty: a model switch remounts the pill and
+  // can hand it a directory that has not loaded yet, which used to hide the pill
+  // for good (provider stayed null).
+  const reloadTriesRef = useRef(0)
   useEffect(() => {
     load?.()
   }, [load])
+  useEffect(() => {
+    if (provider !== null) {
+      reloadTriesRef.current = 0
+      return
+    }
+    if (reloadTriesRef.current >= 20) return
+    const timer = window.setTimeout(() => {
+      reloadTriesRef.current += 1
+      load?.()
+    }, 700)
+    return () => window.clearTimeout(timer)
+  }, [provider, load])
 
   // Which turn-activity sources this DSH build actually hands the slot.  Left on
   // `window` (not logged) so a "balance stopped auto-refreshing" report can be
@@ -364,17 +367,16 @@ function BalancePill(props: any) {
       ;(globalThis as any).__mbTurnDiagnostics = {
         sessionHook: typeof props.useSession,
         statusHook: typeof props.useSessionStatus,
-        chatHook: typeof props.useChat,
         sessionId,
       }
     } catch {
       /* a frozen global must not break rendering */
     }
-  }, [props.useSession, props.useSessionStatus, props.useChat, sessionId])
+  }, [props.useSession, props.useSessionStatus, sessionId])
   const groupName =
     provider === null
       ? ""
-      : (state.groups.find((g: any) => g.id === provider)?.name ?? provider)
+      : (state?.groups?.find?.((g: any) => g.id === provider)?.name ?? provider)
 
   const [query, setQuery] = useState<QueryState>({ status: "idle" })
   // Hover state for the credits hover card. Driven by React events and styled
@@ -500,7 +502,23 @@ function BalancePill(props: any) {
     }
   }, [provider, runQuery])
 
-  if (provider === null) return null
+  // No provider yet: the directory has not published the current model (a model
+  // switch remounts the pill before the new binding loads). Render a waiting
+  // shell instead of `null` — returning nothing leaves an empty gap where the
+  // balance used to be, which reads as "the plugin broke".
+  if (provider === null) {
+    return h(
+      "div",
+      {
+        className: CLS.root,
+        "data-tone": "dim",
+        title: t("tooltip.waiting", {}),
+        "aria-label": t("aria.waiting", {}),
+      },
+      h("span", { className: CLS.icon }, h(CoinIcon, {})),
+      h("span", {}, t("pill.waiting")),
+    )
+  }
 
   // --- Idle / loading ---
   if (query.status === "idle" || query.status === "loading") {
@@ -725,10 +743,15 @@ function BalancePill(props: any) {
   }
 
   // --- Currency ---
+  // A host answer is expected to carry a number, but a malformed/older payload
+  // must not throw inside render: a thrown renderer unmounts the whole pill (the
+  // slot boundary then leaves an empty gap where the balance used to be).
   const symbol = symbolOf(value.currency)
-  const balanceText = `${symbol} ${value.balance.toFixed(2)}`
+  const amount = typeof value.balance === "number" ? value.balance : Number(value.balance)
+  const amountOk = Number.isFinite(amount)
+  const balanceText = `${symbol} ${amountOk ? amount.toFixed(2) : "—"}`
   const tone =
-    value.balance <= 0.005 ? "error" : value.balance < 20 ? "warn" : undefined
+    !amountOk ? "error" : amount <= 0.005 ? "error" : amount < 20 ? "warn" : undefined
 
   return h(
     "button",
@@ -738,11 +761,11 @@ function BalancePill(props: any) {
       ...(tone !== undefined ? { "data-tone": tone } : {}),
       title: t("tooltip.currency", {
         provider: groupName,
-        balance: value.balance.toFixed(2),
+        balance: amountOk ? amount.toFixed(2) : "—",
       }),
       "aria-label": t("aria.currency", {
         provider: groupName,
-        balance: value.balance.toFixed(2),
+        balance: amountOk ? amount.toFixed(2) : "—",
       }),
       onClick: () => runQuery(provider, true),
     },
@@ -757,6 +780,7 @@ function BalancePill(props: any) {
 
 const zh: Record<string, string> = {
   "pill.querying": "查询中…",
+  "pill.waiting": "余额…",
   "pill.error": "查询失败",
   "pill.unqueryable": "暂不支持",
   "pill.login": "点击登录查看",
@@ -767,6 +791,8 @@ const zh: Record<string, string> = {
   "tip.credits.head": "本日消耗 {today} {unit} · 当前余额 {balance} {unit}",
   "tip.credits.account": "{credits} {unit}",
   "aria.credits": "{provider} 当前余额 {balance} {unit}，本日消耗 {today} {unit}",
+  "tooltip.waiting": "正在读取当前模型的供应商…",
+  "aria.waiting": "正在读取当前模型的供应商",
   "tooltip.loading": "正在查询 {provider} 余额…",
   "tooltip.currency": "{provider} 账户余额 ¥{balance}（点击刷新）",
   "tooltip.quota":
@@ -786,6 +812,7 @@ const zh: Record<string, string> = {
 
 const en: Record<string, string> = {
   "pill.querying": "Checking…",
+  "pill.waiting": "Balance…",
   "pill.error": "Query failed",
   "pill.unqueryable": "Not supported",
   "pill.login": "Log in to view",
@@ -796,6 +823,8 @@ const en: Record<string, string> = {
   "tip.credits.head": "{today} {unit} spent today · {balance} {unit} left",
   "tip.credits.account": "{credits} {unit}",
   "aria.credits": "{provider} credits: {balance} {unit} left, {today} {unit} spent today",
+  "tooltip.waiting": "Reading the current model's provider…",
+  "aria.waiting": "Reading the current model's provider",
   "tooltip.loading": "Querying {provider} balance…",
   "tooltip.currency": "{provider} account balance ¥{balance} (click to refresh)",
   "tooltip.quota":
@@ -811,6 +840,61 @@ const en: Record<string, string> = {
   "aria.unqueryable": "{provider} balance query is not supported",
   "aria.login": "{provider} balance requires login",
   "aria.error": "{provider} balance query failed: {message}",
+}
+
+// ---------------------------------------------------------------------------
+// Render guard
+// ---------------------------------------------------------------------------
+
+/**
+ * Keep the pill's own render errors inside the pill.
+ *
+ * The slot has an error boundary of its own, but a crashed entry renders an
+ * empty placeholder: the balance silently disappears from the composer. This
+ * guard shows an explicit "click to retry" pill instead, and records the error
+ * on `window.__mbLastError` for diagnosis.
+ */
+function createPillBoundary(): any {
+  return class PillBoundary extends React.Component<any, { failed: boolean }> {
+    state = { failed: false }
+
+    static getDerivedStateFromError(): { failed: boolean } {
+      return { failed: true }
+    }
+
+    componentDidCatch(error: unknown): void {
+      try {
+        ;(globalThis as any).__mbLastError = String((error as any)?.stack ?? error)
+      } catch {
+        /* diagnostics must never throw */
+      }
+    }
+
+    render(): any {
+      if (this.state.failed) {
+        return h(
+          "button",
+          {
+            type: "button",
+            className: CLS.root,
+            "data-tone": "error",
+            title: "余额组件出错，点击重试",
+            "aria-label": "余额组件出错，点击重试",
+            onClick: () => this.setState({ failed: false }),
+          },
+          h("span", {}, "余额不可用"),
+        )
+      }
+      return this.props.children
+    }
+  }
+}
+
+const PillBoundary = createPillBoundary()
+
+/** Slot entry component: the pill behind a local render guard. */
+function BalancePillGuarded(props: any) {
+  return h(PillBoundary, null, h(BalancePill, props))
 }
 
 // ---------------------------------------------------------------------------
@@ -859,7 +943,7 @@ export function apply(ctx: any): void {
             }
           },
         },
-        BalancePill,
+        BalancePillGuarded,
       ),
     )
   })
