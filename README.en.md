@@ -161,10 +161,15 @@ Restart `dsh web` after modifying the config.
 
 | Trigger | Bypass Cache | Description |
 |---------|-------------|-------------|
-| Model switch | No | Query new provider's balance (host cache OK) |
-| Turn end | **Yes** | ~1.2 s after a turn ends, force fresh data (lets the provider post the charge) |
-| Periodic poll | No | Every 2 minutes while tab is visible |
+| Model switch | **Yes** | Query the newly selected provider's real balance right away |
+| Turn end | **Yes** | Force fresh data at 1.2 s, 5 s and 20 s after a turn ends (billing back-ends post the charge late) |
+| Periodic poll | **Yes** | Every minute while the page is visible; skipped for providers with no balance endpoint |
+| Back to window | No | Refresh on window focus / page becoming visible (host cache OK) |
 | Click pill | **Yes** | Manual force-refresh |
+
+> A balance that does not move right after a turn usually has not been posted
+> upstream yet: the pill re-reads within 20 s, and the one-minute poll covers a
+> Platform wallet that lags longer.
 
 ## Development
 

@@ -6,10 +6,13 @@
  * balance from the host route registered by the host half.
  *
  * Refresh triggers:
- *  - mount and every provider switch
- *  - session `running` transitions true → false (turn ended, usage changed);
- *    read through the slot's standard `useSession` / `useConversation` hooks
- *  - periodic poll (every 2 minutes)
+ *  - mount and every provider switch (bypasses the host cache)
+ *  - turn end: session activity true → false, re-read at 1.2 s / 5 s / 20 s
+ *    because billing back-ends post a turn's charge with a delay; activity is
+ *    OR-ed from `useSession`, `useSessionStatus` and `useChat` so one missing
+ *    source cannot silence the refresh
+ *  - periodic poll (every minute, bypasses the host cache, pauses while hidden)
+ *  - window focus / page becoming visible
  *  - click (bypasses host cache)
  */
 
@@ -234,9 +237,16 @@ const CLS = {
 // ---------------------------------------------------------------------------
 
 const QUERY_PATH = "/model-balance/query"
-const POLL_MS = 120_000
-/** Delay between a finished turn and the forced refresh (ms). */
-const TURN_END_SETTLE_MS = 1_200
+/** Periodic poll while the page is visible. It bypasses the host cache. */
+const POLL_MS = 60_000
+/**
+ * Forced refreshes after a turn ends, in ms.
+ *
+ * A billing back-end posts a turn's charge slightly after the turn settles, and
+ * the official Platform wallet can lag tens of seconds, so one late read is easy
+ * to miss: re-read a few times and let the newest answer win.
+ */
+const TURN_END_REFRESH_DELAYS: readonly number[] = [1_200, 5_000, 20_000]
 
 interface QueryState {
   status: "idle" | "loading" | "ready" | "error"
@@ -246,17 +256,50 @@ interface QueryState {
 }
 
 /**
- * Fallback selector hook for DSH builds whose slot scope provides neither
- * `useSession` nor `useConversation`.  It calls no hook of its own, so using it
- * keeps this component's hook order stable.
+ * Fallback selector hook for DSH builds whose slot scope withholds one of the
+ * turn-activity sources.  It calls no hook of its own, so using it keeps this
+ * component's hook order stable.
  */
-function useNoSessionState(): undefined {
+function useAbsentSelector(_selector?: unknown): undefined {
   return undefined
 }
 
 /** Selector for the authoritative "a turn is in flight" bit. */
 function selectRunning(snapshot: any): boolean {
   return snapshot?.running === true
+}
+
+/** Selector over the per-session UI status table (an independent running source). */
+function selectStatusRunning(statusMap: any, sessionId: string | undefined): boolean {
+  if (sessionId === undefined) return false
+  const status = typeof statusMap?.get === "function" ? statusMap.get(sessionId) : undefined
+  return status?.running === true
+}
+
+/**
+ * Selector for an assistant reply that is still streaming.
+ *
+ * When neither session snapshot is reachable this is the remaining client-side
+ * turn signal; it flips to false once the turn's reply settles.
+ */
+function selectStreaming(chat: any): boolean {
+  return chat?.legacy?.partial != null
+}
+
+/**
+ * Last observed turn activity per session, kept at module scope on purpose.
+ *
+ * The composer can remount the pill (a replacement session binding does exactly
+ * that).  A per-instance ref would then start life already "idle" and swallow
+ * the true → false edge that drives the end-of-turn refresh.
+ */
+const lastTurnActivity = new Map<string, boolean>()
+
+/** Record the current activity bit, reporting whether this render saw a turn end. */
+function takeTurnEnded(key: string, active: boolean): boolean {
+  const wasActive = lastTurnActivity.get(key) === true
+  lastTurnActivity.set(key, active)
+  return wasActive && !active
 }
 
 /**
@@ -281,17 +324,30 @@ function BalancePill(props: any) {
   const getSnapshot = useCallback(() => directory?.getSnapshot(), [directory])
   const state = useSyncExternalStore(subscribe, getSnapshot)
 
-  // The slot renderer injects standard props, not a `session` object: hook
-  // sources named `session` / `conversation` arrive as `useSession` /
-  // `useConversation`.  Older builds exposed `session` directly, so fall back
-  // to it when neither hook is present.
-  const useSessionState =
-    props.useSession ?? props.useConversation ?? useNoSessionState
-  const observedRunning = useSessionState(selectRunning)
+  // Turn-activity sources, most authoritative first.  A DSH build may provide
+  // only some of them (or none at all), so every candidate is called
+  // unconditionally and OR-ed: a missing source then contributes nothing instead
+  // of pinning the bit to `false`, which is what made the end-of-turn refresh
+  // vanish silently.
+  const useSessionHook =
+    typeof props.useSession === "function" ? props.useSession : useAbsentSelector
+  const useSessionStatusHook =
+    typeof props.useSessionStatus === "function" ? props.useSessionStatus : useAbsentSelector
+  const useChatHook =
+    typeof props.useChat === "function" ? props.useChat : useAbsentSelector
+  const sessionId: string | undefined =
+    typeof props.sessionId === "string" ? props.sessionId : undefined
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
+  const statusSelector = useCallback(
+    (statusMap: any) => selectStatusRunning(statusMap, sessionIdRef.current),
+    [],
+  )
   const running =
-    typeof observedRunning === "boolean"
-      ? observedRunning
-      : props.session?.running === true
+    useSessionHook(selectRunning) === true ||
+    useSessionStatusHook(statusSelector) === true ||
+    useChatHook(selectStreaming) === true ||
+    props.session?.running === true
   const current = state?.current ?? null
   const provider: string | null = current === null ? null : current.provider
 
@@ -353,39 +409,79 @@ function BalancePill(props: any) {
     [],
   )
 
-  // On provider change → query
+  // On provider change → query.  A model switch can land on an answer the host
+  // cached minutes ago, so bypass that cache here: the pill must show the newly
+  // selected provider's real balance the moment it appears.
   useEffect(() => {
     if (provider === null) {
       seqRef.current += 1
       setQuery({ status: "idle" })
       return
     }
-    runQuery(provider, false)
+    runQuery(provider, true)
   }, [provider, runQuery])
 
-  // On turn end (running true→false) → force refresh once the provider's
-  // billing endpoint has had a moment to account for the finished turn.
-  const prevRunningRef = useRef(running)
   const providerRef = useRef(provider)
   useEffect(() => {
     providerRef.current = provider
   }, [provider])
-  useEffect(() => {
-    const was = prevRunningRef.current
-    prevRunningRef.current = running
-    if (!was || running) return
-    const timer = setTimeout(() => {
-      const prov = providerRef.current
-      if (prov !== null) runQuery(prov, true)
-    }, TURN_END_SETTLE_MS)
-    return () => clearTimeout(timer)
-  }, [running, runQuery])
 
-  // Periodic poll
+  // On turn end (activity true→false) → re-read the balance a few times,
+  // bypassing the host cache, until the provider has posted the charge.
+  const turnEndTimersRef = useRef<number[]>([])
+  const sessionKey = sessionId ?? "default"
+  useEffect(() => {
+    if (!takeTurnEnded(sessionKey, running)) return
+    for (const timer of turnEndTimersRef.current) window.clearTimeout(timer)
+    turnEndTimersRef.current = TURN_END_REFRESH_DELAYS.map((delay) =>
+      window.setTimeout(() => {
+        const prov = providerRef.current
+        if (prov !== null) runQuery(prov, true)
+      }, delay),
+    )
+  }, [running, runQuery, sessionKey])
+
+  // Timers outlive a single render pass, so they are cleared on unmount only.
+  useEffect(
+    () => () => {
+      for (const timer of turnEndTimersRef.current) window.clearTimeout(timer)
+      turnEndTimersRef.current = []
+    },
+    [],
+  )
+
+  // Periodic poll: bypasses the host cache, pauses while the page is hidden or
+  // resuming, and skips providers whose answer is "no balance endpoint at all".
+  const queryRef = useRef(query)
+  useEffect(() => {
+    queryRef.current = query
+  }, [query])
   useEffect(() => {
     if (provider === null) return
-    const timer = setInterval(() => runQuery(provider, false), POLL_MS)
-    return () => clearInterval(timer)
+    const tick = (): void => {
+      if (typeof document !== "undefined" && document.hidden) return
+      if (queryRef.current.value !== undefined && queryRef.current.value.queryable === false) return
+      runQuery(provider, true)
+    }
+    const timer = window.setInterval(tick, POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [provider, runQuery])
+
+  // Coming back to the window shows whatever the host already holds; that read
+  // may use the cache so focus changes do not hammer the provider.
+  useEffect(() => {
+    if (provider === null || typeof document === "undefined") return
+    const refreshIfVisible = (): void => {
+      if (document.visibilityState !== "visible") return
+      const prov = providerRef.current
+      if (prov !== null) runQuery(prov, false)
+    }
+    document.addEventListener("visibilitychange", refreshIfVisible)
+    window.addEventListener("focus", refreshIfVisible)
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfVisible)
+      window.removeEventListener("focus", refreshIfVisible)
+    }
   }, [provider, runQuery])
 
   if (provider === null) return null
